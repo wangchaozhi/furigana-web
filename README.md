@@ -8,6 +8,18 @@
 - Word 端写入 WordprocessingML `w:ruby / w:rt / w:rubyBase`；
 - 所以导出的 `.docx` 在 Microsoft Word 中仍然是真正的“拼音指南 / 振假名”。
 
+## 项目截图
+
+图片来自[知乎项目介绍](https://zhuanlan.zhihu.com/p/2095647957529912306)。
+
+**日文振假名标注**
+
+![日文振假名标注](docs/images/zhihu/2095647957529912306-01.jpg)
+
+**手工校正读音**
+
+![手工校正读音](docs/images/zhihu/2095647957529912306-02.jpg)
+
 ## 功能
 
 - 日文文本批量标注。
