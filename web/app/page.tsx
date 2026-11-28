@@ -30,6 +30,7 @@ import { calculateA4PdfLayout, calculateSafePdfBreakpoints, createA4PdfFromCanva
 import type { AnnotatedLine, DocumentMeta, LayoutSettings, LyricsSearchResult, OverrideItem, ProjectSummary, TranslationLanguage, TranslationProvider, TranslationProviderStatus } from "@/lib/types";
 
 type Selection = { lineIndex: number; segmentIndex: number } | null;
+type PngPreview = { file: File; url: string; canShare: boolean };
 
 const EMPTY_META: DocumentMeta = { title: "", artist: "", year: "" };
 const DEFAULT_LAYOUT: LayoutSettings = {
@@ -79,6 +80,8 @@ export default function Home() {
   const [overridePanel, setOverridePanel] = useState(false);
   const [layoutPanel, setLayoutPanel] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [pngPreview, setPngPreview] = useState<PngPreview | null>(null);
+  const [pngShareError, setPngShareError] = useState("");
   const [authReady, setAuthReady] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
   const [authUser, setAuthUser] = useState<{ id: string; email: string } | null>(null);
@@ -91,6 +94,7 @@ export default function Home() {
   const ruleImportRef = useRef<HTMLInputElement>(null);
   const exportMenuRef = useRef<HTMLDivElement>(null);
   const exportButtonRef = useRef<HTMLButtonElement>(null);
+  const pngDialogRef = useRef<HTMLDialogElement>(null);
   const messageTimerRef = useRef<number | null>(null);
   const authUserId = authUser?.id || "local";
 
@@ -102,6 +106,16 @@ export default function Home() {
   useEffect(() => () => {
     if (messageTimerRef.current !== null) window.clearTimeout(messageTimerRef.current);
   }, []);
+
+  useEffect(() => {
+    if (!pngPreview) return;
+    const dialog = pngDialogRef.current;
+    dialog?.showModal();
+    return () => {
+      dialog?.close();
+      URL.revokeObjectURL(pngPreview.url);
+    };
+  }, [pngPreview]);
 
   function preserveTranslations(next: AnnotatedLine[]) {
     return next.map((line, index) => ({
@@ -607,11 +621,11 @@ export default function Home() {
     try {
       if (document.fonts?.ready) await document.fonts.ready;
       await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
-      const { toPng } = await import("html-to-image");
+      const { toBlob } = await import("html-to-image");
       node.classList.add("exporting");
       const captureWidth = layout.vertical ? Math.max(node.scrollWidth, node.offsetWidth) : undefined;
       const captureHeight = Math.max(node.scrollHeight, node.offsetHeight);
-      const dataUrl = await toPng(node, {
+      const blob = await toBlob(node, {
         cacheBust: true,
         pixelRatio: 2,
         backgroundColor: "#ffffff",
@@ -619,9 +633,23 @@ export default function Home() {
         height: captureHeight,
         style: captureWidth ? { width: `${captureWidth}px`, maxWidth: "none" } : undefined,
       });
+      if (!blob?.size) throw new Error("浏览器未生成有效的图片，请缩短内容后重试");
+      const fileName = `${safeFileName(meta.title)}.png`;
+      const isAppleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent)
+        || (navigator.userAgent.includes("Macintosh") && navigator.maxTouchPoints > 1);
+      if (isAppleMobile) {
+        const file = new File([blob], fileName, { type: "image/png" });
+        const canShare = typeof navigator.share === "function" && !!navigator.canShare?.({ files: [file] });
+        setPngShareError("");
+        setPngPreview({ file, url: URL.createObjectURL(file), canShare });
+        return;
+      }
+
+      const url = URL.createObjectURL(blob);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       const a = document.createElement("a");
-      a.href = dataUrl;
-      a.download = `${safeFileName(meta.title)}.png`;
+      a.href = url;
+      a.download = fileName;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -631,6 +659,16 @@ export default function Home() {
     } finally {
       node.classList.remove("exporting");
       setBusy(null);
+    }
+  }
+
+  async function handleSharePng(file: File) {
+    setPngShareError("");
+    try {
+      await navigator.share({ files: [file] });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      setPngShareError("无法打开系统分享菜单，请点击下载或长按图片保存。");
     }
   }
 
@@ -1360,6 +1398,32 @@ export default function Home() {
       </footer>
       </>}
 
+      <dialog
+        ref={pngDialogRef}
+        className="pngDialog"
+        aria-labelledby="png-dialog-title"
+        onClose={() => {
+          setPngPreview(null);
+          exportButtonRef.current?.focus({ preventScroll: true });
+        }}
+      >
+        {pngPreview && (
+          <>
+            <h2 id="png-dialog-title">PNG 图片已生成</h2>
+            <div className="pngDialogActions">
+              {pngPreview.canShare && <button type="button" className="primaryButton" onClick={() => void handleSharePng(pngPreview.file)}>分享或存储</button>}
+              <a className={pngPreview.canShare ? "secondaryButton" : "primaryButton"} href={pngPreview.url} download={pngPreview.file.name}>下载 PNG</a>
+              <button type="button" className="ghostButton" onClick={() => pngDialogRef.current?.close()}>关闭预览</button>
+            </div>
+            <p>也可以长按图片保存。</p>
+            {pngShareError && <p role="alert">{pngShareError}</p>}
+            <div className="pngDialogImage">
+              {/* eslint-disable-next-line @next/next/no-img-element -- Keep this local blob available to the browser's image saving menu. */}
+              <img src={pngPreview.url} alt="导出的振假名 PNG 图片" />
+            </div>
+          </>
+        )}
+      </dialog>
       {message && <div className="toast" role="status" aria-live="polite">{message}</div>}
       <style>{`@media print { @page { margin: ${(layout.page_margin * 0.32).toFixed(1)}mm; } }`}</style>
     </main>
